@@ -80,7 +80,7 @@ int main(int argc, char *argv[]) {
 
 	Scanner *sc = sc_from_file(input);
 	if (!sc) {
-		fprintf(stderr, "error reading the file");
+		fprintf(stderr, "error reading the file\n");
 		return 1;
 	}
 
