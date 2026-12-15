@@ -216,8 +216,10 @@ void emit_uneq_cond(CodegenCtx *ctx, AST *lhs, AST *rhs, uint16_t subi, uint16_t
 		emit_word(ctx, 0xF065);
 		emit_word(ctx, subi);
 	} else {
-		if (opl.kind != OPR_VREG)
+		if (opl.kind != OPR_VREG) {
 			codegen_error(ctx, lhs->loc, "V register expected");
+			return;
+		}
 		emit_word(ctx, subi | (((opl.val) & 0xF) << 4));
 	}
 
@@ -230,8 +232,10 @@ void emit_cond(CodegenCtx *ctx, AST *n) {
 
 	if (lhs->kind != AST_OPR) {
 		codegen_error(ctx, lhs->loc, "operand expected");
+		return;
 	} else if (rhs->kind != AST_OPR) {
 		codegen_error(ctx, rhs->loc, "operand expected");
+		return;
 	}
 
 	AST_Opr opl = lhs->as.opr;
@@ -385,15 +389,20 @@ void emit_block(CodegenCtx *ctx, AST *n) {
 
 			if (c->as.math.op == MOP_ASG && c->as.math.rhs->kind == AST_ID) {
 				Data *dt = get_data(ctx, c->as.math.rhs->as.id);
-				if (!dt) codegen_error(ctx, c->as.math.rhs->loc, "no such data");
+				if (!dt) {
+					codegen_error(ctx, c->as.math.rhs->loc, "no such data");
+					break;
+				}
 				emit_word(ctx, 0xA000 | (dt->addr & 0xFFF));
 				break;
 			}
 
 			if (c->as.math.lhs->kind != AST_OPR) {
 				codegen_error(ctx, c->as.math.lhs->loc, "operand expected");
+				break;
 			} else if (c->as.math.rhs->kind != AST_OPR) {
 				codegen_error(ctx, c->as.math.rhs->loc, "operand expected");
+				break;
 			}
 
 			AST_Opr lhs = c->as.math.lhs->as.opr;
@@ -489,7 +498,10 @@ void emit_block(CodegenCtx *ctx, AST *n) {
 		case AST_CALL: {
 			uint16_t inst = 0x2000;
 			Proc *p = get_proc(ctx, c->as.call.id->as.id);
-			if (!p) codegen_error(ctx, c->loc, "no such procedure");
+			if (!p) {
+				codegen_error(ctx, c->loc, "no such procedure");
+				break;
+			}
 			inst |= p->addr & 0xFFF;
 			emit_word(ctx, inst);
 		} break;
@@ -527,6 +539,9 @@ void emit_block(CodegenCtx *ctx, AST *n) {
 			if (c->as.drawi.n->kind != AST_OPR || c->as.drawi.n->as.opr.kind != OPR_IMM)
 				codegen_error(ctx, c->as.drawi.n->loc, "immediate value expected");
 
+			if (ctx->failed)
+				break;
+
 			uint16_t inst = 0xD000;
 			inst |= (c->as.drawi.x->as.opr.val & 0xF) << 8;
 			inst |= (c->as.drawi.y->as.opr.val & 0xF) << 4;
@@ -536,7 +551,10 @@ void emit_block(CodegenCtx *ctx, AST *n) {
 
 		case AST_DRAW: {
 			Data *dt = get_data(ctx, c->as.draw.data_id->as.id);
-			if (!dt) codegen_error(ctx, c->loc, "no such data (1st operand)");
+			if (!dt) {
+				codegen_error(ctx, c->loc, "no such data (1st operand)");
+				break;
+			}
 
 			AST addr = {
 				.kind = AST_OPR,
@@ -577,6 +595,9 @@ void emit_block(CodegenCtx *ctx, AST *n) {
 				codegen_error(ctx, and->loc, "immediate value expected");
 			}
 
+			if (ctx->failed)
+				break;
+
 			/* Cxkk - RND Vx, byte */
 			uint16_t inst = 0xC000;
 			inst |= (reg->as.opr.val & 0xF) << 8;
@@ -610,6 +631,9 @@ void emit_block(CodegenCtx *ctx, AST *n) {
 			if (reg->as.opr.kind != OPR_VREG)
 				codegen_error(ctx, reg->loc, "V register expected");
 
+			if (ctx->failed)
+				break;
+
 			/* Fx33 - LD B, Vx */
 			emit_word(ctx, 0xF033 | ((reg->as.opr.val & 0xF) << 8));
 		} break;
@@ -631,10 +655,13 @@ void emit_bytes(CodegenCtx *ctx, AST *n) {
 		throw_id_err(ctx, n->loc, n->as.bytes.id);
 
 	if (n->as.bytes.count->kind != AST_OPR)
-		codegen_error(ctx, n->as.bytes.count->loc, "not a number");
+		codegen_error(ctx, n->as.bytes.count->loc, "immediate value expected");
 
 	if (n->as.bytes.count->as.opr.kind != OPR_IMM)
-		codegen_error(ctx, n->as.bytes.count->loc, "not a number");
+		codegen_error(ctx, n->as.bytes.count->loc, "immediate value expected");
+
+	if (ctx->failed)
+		return;
 
 	size_t count = n->as.bytes.count->as.opr.val;
 	Data data = {n->as.bytes.id, ctx->addr, count};
