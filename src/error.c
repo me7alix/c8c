@@ -19,9 +19,19 @@ void throw_error(Location loc, char *msg) {
 				loc.line + 1,
 				loc.col + 1,
 				msg);
+
 			fprintf(stderr, "%s", buf);
+
+			for (unsigned i = 0; i < loc.col; i++) {
+				char nc = ' ';
+				if (buf[i] == '\t') nc = '\t';
+				fprintf(stderr, "%c", nc);
+			}
+
+			fprintf(stderr, "^\n");
+
 			fclose(f);
-			exit(1);
+			break;
 		}
 	}
 }
