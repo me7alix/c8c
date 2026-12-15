@@ -113,7 +113,9 @@ int main(int argc, char *argv[]) {
 
 		EmitInfo ei = emit_prog(f, res.data);
 		if (ei.failed) {
-			fprintf(stderr, "%s\n", ei.message);
+			if (ei.message) {
+				fprintf(stderr, "%s\n", ei.message);
+			}
 			return 1;
 		}
 

@@ -37,6 +37,7 @@ typedef struct {
 	uint16_t addr;
 	Bytes bytes;
 	Proc *cur_proc;
+	bool failed;
 } CodegenCtx;
 
 static AST vf = {
@@ -49,6 +50,11 @@ static AST ir = {
 	.kind = AST_OPR,
 	.as.opr.kind = OPR_IREG,
 };
+
+void codegen_error(CodegenCtx *ctx, Location loc, char *msg) {
+	ctx->failed = true;
+	throw_error(loc, msg);
+}
 
 void push_byte(CodegenCtx *ctx, uint8_t byte) {
 	da_append(&ctx->bytes, byte);
@@ -97,10 +103,14 @@ void emit_ld(CodegenCtx *ctx, AST *dst, AST *src);
 
 void emit_arr(CodegenCtx *ctx, AST_Opr o, Location loc) {
 	Data *dt = get_data(ctx, o.as.arr.ptr->as.id);
-	if (!dt) throw_error(loc, "no such data");
-	AST_Opr oi = o.as.arr.idx->as.opr;
+	if (!dt) {
+		codegen_error(ctx, loc, "no such data");
+		return;
+	}
 
+	AST_Opr oi = o.as.arr.idx->as.opr;
 	uint16_t caddr = dt->addr;
+
 	if (oi.kind == OPR_IMM) {
 		caddr += (oi.val & 0xFF);
 	}
@@ -116,12 +126,12 @@ void emit_arr(CodegenCtx *ctx, AST_Opr o, Location loc) {
 	if (oi.kind == OPR_VREG) {
 		/* Fx1E - ADD I, Vx */
 		if (oi.val == 0)
-			throw_error(loc, "v0 cannot be array index");
+			codegen_error(ctx, loc, "v0 cannot be array index");
 		emit_word(ctx, 0xF01E | ((oi.val & 0xF) << 8));
 	} else if (oi.kind == OPR_IMM) {
 		/* Do nothing */
 	} else {
-		throw_error(loc, "unsupported operation");
+		codegen_error(ctx, loc, "unsupported operation");
 	}
 }
 
@@ -165,7 +175,7 @@ void emit_ld(CodegenCtx *ctx, AST *dst, AST *src) {
 		if (os.val != 0) emit_word(ctx, 0x8000 | ((os.val & 0xF) << 4));
 		emit_word(ctx, 0xF055);
 	} else if (od.kind == OPR_VREG && os.kind == OPR_ARR) {
-		emit_arr(ctx, os, dst->loc);
+		emit_arr(ctx, os, src->loc);
 		emit_word(ctx, 0xF065);
 		if (od.val != 0) emit_word(ctx, 0x8000 | ((od.val & 0xF) << 8));
 	} else if (od.kind == OPR_ARR && os.kind == OPR_IMM) {
@@ -175,20 +185,21 @@ void emit_ld(CodegenCtx *ctx, AST *dst, AST *src) {
 	} else if (od.kind == OPR_IREG && os.kind == OPR_CHAR) {
 		/* Fx33 - LD B, Vx */
 		AST_Opr reg = os.as.chr.reg->as.opr;
+		Location reg_loc = os.as.chr.reg->loc;
 		switch (reg.kind) {
 		case OPR_VREG:
 			emit_word(ctx, 0xF033 | ((reg.val & 0xF) << 8));
 			break;
 		case OPR_ARR:
-			emit_arr(ctx, reg, dst->loc);
+			emit_arr(ctx, reg, reg_loc);
 			emit_word(ctx, 0xF065);
 			emit_word(ctx, 0xF029);
 			break;
 		default:
-			throw_error(dst->loc, "V register expected");
+			codegen_error(ctx, reg_loc, "V register expected");
 		}
 	} else {
-		throw_error(dst->loc, "operation is not supported");
+		codegen_error(ctx, dst->loc, "operation is not supported");
 	}
 }
 
@@ -206,7 +217,7 @@ void emit_uneq_cond(CodegenCtx *ctx, AST *lhs, AST *rhs, uint16_t subi, uint16_t
 		emit_word(ctx, subi);
 	} else {
 		if (opl.kind != OPR_VREG)
-			throw_error(lhs->loc, "V register expected");
+			codegen_error(ctx, lhs->loc, "V register expected");
 		emit_word(ctx, subi | (((opl.val) & 0xF) << 4));
 	}
 
@@ -218,9 +229,9 @@ void emit_cond(CodegenCtx *ctx, AST *n) {
 	AST *rhs = n->as.cond.rhs;
 
 	if (lhs->kind != AST_OPR) {
-		throw_error(lhs->loc, "operand expected");
+		codegen_error(ctx, lhs->loc, "operand expected");
 	} else if (rhs->kind != AST_OPR) {
-		throw_error(rhs->loc, "operand expected");
+		codegen_error(ctx, rhs->loc, "operand expected");
 	}
 
 	AST_Opr opl = lhs->as.opr;
@@ -259,7 +270,7 @@ void emit_cond(CodegenCtx *ctx, AST *n) {
 				emit_word(ctx, 0xF065);
 				emit_word(ctx, 0x3000 | (opr.val & 0xFF));
 			} else {
-				throw_error(n->loc, "operation is not supported");
+				codegen_error(ctx, n->loc, "operation is not supported");
 			}
 		} break;
 
@@ -295,7 +306,7 @@ void emit_cond(CodegenCtx *ctx, AST *n) {
 				emit_word(ctx, 0xF065);
 				emit_word(ctx, 0x4000 | (opr.val & 0xFF));
 			} else {
-				throw_error(n->loc, "operation is not supported");
+				codegen_error(ctx, n->loc, "operation is not supported");
 			}
 		} break;
 
@@ -374,15 +385,15 @@ void emit_block(CodegenCtx *ctx, AST *n) {
 
 			if (c->as.math.op == MOP_ASG && c->as.math.rhs->kind == AST_ID) {
 				Data *dt = get_data(ctx, c->as.math.rhs->as.id);
-				if (!dt) throw_error(c->as.math.rhs->loc, "no such data");
+				if (!dt) codegen_error(ctx, c->as.math.rhs->loc, "no such data");
 				emit_word(ctx, 0xA000 | (dt->addr & 0xFFF));
 				break;
 			}
 
 			if (c->as.math.lhs->kind != AST_OPR) {
-				throw_error(c->as.math.lhs->loc, "operand expected");
+				codegen_error(ctx, c->as.math.lhs->loc, "operand expected");
 			} else if (c->as.math.rhs->kind != AST_OPR) {
-				throw_error(c->as.math.rhs->loc, "operand expected");
+				codegen_error(ctx, c->as.math.rhs->loc, "operand expected");
 			}
 
 			AST_Opr lhs = c->as.math.lhs->as.opr;
@@ -455,7 +466,7 @@ void emit_block(CodegenCtx *ctx, AST *n) {
 					case MOP_AND: inst |= 0x2; break;
 					case MOP_OR:  inst |= 0x1; break;
 					case MOP_XOR: inst |= 0x3; break;
-					default: throw_error(c->loc, "unsupported operation");
+					default: codegen_error(ctx, c->loc, "unsupported operation");
 				}
 
 				emit_word(ctx, inst);
@@ -471,14 +482,14 @@ void emit_block(CodegenCtx *ctx, AST *n) {
 				emit_word(ctx, 0x6F00 | (rhs.val & 0xFF));
 				emit_word(ctx, 0xFF1E);
 			} else {
-				throw_error(c->loc, "unsupported operation");
+				codegen_error(ctx, c->loc, "unsupported operation");
 			}
 		} break;
 
 		case AST_CALL: {
 			uint16_t inst = 0x2000;
 			Proc *p = get_proc(ctx, c->as.call.id->as.id);
-			if (!p) throw_error(c->loc, "no such procedure");
+			if (!p) codegen_error(ctx, c->loc, "no such procedure");
 			inst |= p->addr & 0xFFF;
 			emit_word(ctx, inst);
 		} break;
@@ -507,6 +518,15 @@ void emit_block(CodegenCtx *ctx, AST *n) {
 			break;
 
 		case AST_DRAWI: {
+			if (c->as.drawi.x->kind != AST_OPR || c->as.drawi.x->as.opr.kind != OPR_VREG)
+				codegen_error(ctx, c->as.drawi.x->loc, "V register expected");
+
+			if (c->as.drawi.y->kind != AST_OPR || c->as.drawi.y->as.opr.kind != OPR_VREG)
+				codegen_error(ctx, c->as.drawi.y->loc, "V register expected");
+
+			if (c->as.drawi.n->kind != AST_OPR || c->as.drawi.n->as.opr.kind != OPR_IMM)
+				codegen_error(ctx, c->as.drawi.n->loc, "immediate value expected");
+
 			uint16_t inst = 0xD000;
 			inst |= (c->as.drawi.x->as.opr.val & 0xF) << 8;
 			inst |= (c->as.drawi.y->as.opr.val & 0xF) << 4;
@@ -516,7 +536,7 @@ void emit_block(CodegenCtx *ctx, AST *n) {
 
 		case AST_DRAW: {
 			Data *dt = get_data(ctx, c->as.draw.data_id->as.id);
-			if (!dt) throw_error(c->loc, "no such data (1st operand)");
+			if (!dt) codegen_error(ctx, c->loc, "no such data (1st operand)");
 
 			AST addr = {
 				.kind = AST_OPR,
@@ -546,15 +566,15 @@ void emit_block(CodegenCtx *ctx, AST *n) {
 			AST *and = c->as.rand.and;
 
 			if (reg->kind != AST_OPR) {
-				throw_error(reg->loc, "operand expected");
+				codegen_error(ctx, reg->loc, "operand expected");
 			} else if (and->kind != AST_OPR) {
-				throw_error(and->loc, "operand expected");
+				codegen_error(ctx, and->loc, "operand expected");
 			}
 
 			if (reg->as.opr.kind != OPR_VREG) {
-				throw_error(reg->loc, "V register expected");
+				codegen_error(ctx, reg->loc, "V register expected");
 			} else if (and->as.opr.kind != OPR_IMM) {
-				throw_error(and->loc, "immediate value expected");
+				codegen_error(ctx, and->loc, "immediate value expected");
 			}
 
 			/* Cxkk - RND Vx, byte */
@@ -585,10 +605,10 @@ void emit_block(CodegenCtx *ctx, AST *n) {
 			AST *reg = c->as.bcd.reg;
 
 			if (reg->kind != AST_OPR)
-				throw_error(reg->loc, "operand expected");
+				codegen_error(ctx, reg->loc, "operand expected");
 
 			if (reg->as.opr.kind != OPR_VREG)
-				throw_error(reg->loc, "V register expected");
+				codegen_error(ctx, reg->loc, "V register expected");
 
 			/* Fx33 - LD B, Vx */
 			emit_word(ctx, 0xF033 | ((reg->as.opr.val & 0xF) << 8));
@@ -600,21 +620,21 @@ void emit_block(CodegenCtx *ctx, AST *n) {
 	}
 }
 
-void throw_id_err(Location loc, char *id) {
+void throw_id_err(CodegenCtx *ctx, Location loc, char *id) {
 	char msg[1024];
 	sprintf(msg, "identifier `%s` is already declared", id);
-	throw_error(loc, msg);
+	codegen_error(ctx, loc, msg);
 }
 
 void emit_bytes(CodegenCtx *ctx, AST *n) {
 	if (get_data(ctx, n->as.bytes.id))
-		throw_id_err(n->loc, n->as.bytes.id);
+		throw_id_err(ctx, n->loc, n->as.bytes.id);
 
 	if (n->as.bytes.count->kind != AST_OPR)
-		throw_error(n->as.bytes.count->loc, "not a number");
+		codegen_error(ctx, n->as.bytes.count->loc, "not a number");
 
 	if (n->as.bytes.count->as.opr.kind != OPR_IMM)
-		throw_error(n->as.bytes.count->loc, "not a number");
+		codegen_error(ctx, n->as.bytes.count->loc, "not a number");
 
 	size_t count = n->as.bytes.count->as.opr.val;
 	Data data = {n->as.bytes.id, ctx->addr, count};
@@ -637,7 +657,7 @@ void emit_bytes(CodegenCtx *ctx, AST *n) {
 
 void emit_proc(CodegenCtx *ctx, AST *n) {
 	if (get_proc(ctx, n->as.proc.id))
-		throw_id_err(n->loc, n->as.proc.id);
+		throw_id_err(ctx, n->loc, n->as.proc.id);
 
 	Proc proc = {n->as.proc.id, ctx->addr};
 	da_append(&ctx->proc, proc);
@@ -662,6 +682,10 @@ EmitInfo emit_prog(FILE *f, AST *n) {
 			case AST_BYTES: emit_bytes(&ctx, c); break;
 			case AST_ALIAS:                      break;
 		}
+	}
+
+	if (ctx.failed) {
+		return (EmitInfo){true, NULL, 0};
 	}
 
 	Proc *mproc = get_proc(&ctx, "main");
