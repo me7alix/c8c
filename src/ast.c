@@ -448,6 +448,11 @@ void ast_dump(FILE *f, AST *n, int it, int dp) {
 			}
 			fprintf(f, "\n");
 		}
+		fintend(f, it, dp);
+		fprintf(f, "} {\n");
+		ast_dump(f, n->as.with.block, it, dp + 1);
+		fintend(f, it, dp);
+		fprintf(f, "}\n");
 		break;
 
 	case AST_WHILE:
@@ -540,7 +545,7 @@ void ast_dump(FILE *f, AST *n, int it, int dp) {
 		unsigned val = n->as.opr.val;
 		switch (n->as.opr.kind) {
 			case OPR_IMM:  fprintf(f, "%u", val);  break;
-			case OPR_VREG: fprintf(f, "v%u", val); break;
+			case OPR_VREG: fprintf(f, "v%01x", val); break;
 			case OPR_IREG: fprintf(f, "i");        break;
 			case OPR_DT:   fprintf(f, "dt");       break;
 			case OPR_ST:   fprintf(f, "st");       break;
