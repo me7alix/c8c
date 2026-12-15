@@ -654,7 +654,6 @@ SPC_Parser *parser() {
 	SPC_Parser *arrof = spc_sequence(fold_array_of, 2, pid("arrayOf"), spc_between(pch('('), *opr, pch(')')));
 	SPC_Parser *byte  = spc_sequence(fold_byte, 2, spc_between(pid("byte"), pid(NULL), pch('=')), *opr);
 	SPC_Parser *bytes = spc_sequence(fold_bytes, 2, spc_between(pid("bytes"), pid(NULL), pch('=')), spc_choice(2, array, arrof));
-	/* SPC_Parser *words = spc_sequence(fold_bytes, 2, spc_between(pid("words"), pid(NULL), pch('=')), array); */
 	SPC_Parser *hld   = spc_choice(6, incl, macro, alias, proc, byte, bytes);
 	return              spc_map(map_prog, spc_keep_left(spc_many(fold_items, hld), pch('\0')));
 
