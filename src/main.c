@@ -111,7 +111,7 @@ int main(int argc, char *argv[]) {
 		TransformCtx ctx = {0};
 		transform_ast(&ctx, res.data);
 
-		EmitInfo ei = emit_prog(f, res.data);
+		EmitInfo ei = emit_prog(f, res.data, ctx.failed);
 		if (ei.failed) {
 			if (ei.message) {
 				fprintf(stderr, "%s\n", ei.message);

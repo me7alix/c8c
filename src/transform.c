@@ -46,6 +46,7 @@ typedef struct {
 		size_t capacity;
 	} macros;
 	MCalls mcalls;
+	bool failed;
 } TransformCtx;
 
 #define da_append(da, item)                                    \
@@ -104,6 +105,11 @@ void ast_insert(AST *prev, AST *n) {
 	AST *next = prev->next;
 	prev->next = n;
 	n->next = next;
+}
+
+void trans_error(TransformCtx *ctx, Location loc, char *msg) {
+	throw_error(loc, msg);
+	ctx->failed = true;
 }
 
 char *get_folder(char *file) {
@@ -191,7 +197,10 @@ void transform_ast(TransformCtx *ctx, AST *n) {
 
 	case AST_MCALL: {
 		Macro *m = get_macro(ctx, n->as.mcall.id->as.id);
-		if (!m) throw_error(n->loc, "no such macro");
+		if (!m) {
+			trans_error(ctx, n->loc, "no such macro");
+			break;
+		}
 
 		for (AST *ca = n->as.mcall.args; ca; ca = ca->next) {
 			transform_ast(ctx, ca);
@@ -204,11 +213,16 @@ void transform_ast(TransformCtx *ctx, AST *n) {
 
 		for (AST *da = mc.dargs, *ia = mc.iargs; da && ia; da = da->next, ia = ia->next) {
 			if (da->next && !ia->next) {
-				throw_error(n->loc, "not enough arguments");
+				trans_error(ctx, n->loc, "not enough arguments");
+				break;
 			} else if (!da->next && ia->next) {
-				throw_error(n->loc, "too many arguments");
+				trans_error(ctx, n->loc, "too many arguments");
+				break;
 			}
 		}
+
+		if (ctx->failed)
+			break;
 
 		AST *next = n->next;
 		*n = *ast_copy(m->block);
@@ -277,7 +291,10 @@ void transform_ast(TransformCtx *ctx, AST *n) {
 
 	case AST_INCLUDE: {
 		char *folder = get_folder(n->loc.file);
-		if (!folder) throw_error(n->loc, "invalid file path");
+		if (!folder) {
+			trans_error(ctx, n->loc, "invalid file path");
+			break;
+		}
 
 		SPC_Parser *p = parser();
 
@@ -285,14 +302,17 @@ void transform_ast(TransformCtx *ctx, AST *n) {
 		sprintf(path, "%s%s", folder, n->as.include.path);
 
 		Scanner *sc = sc_from_file(path);
-		if (!sc) throw_error(n->loc, "file not found");
+		if (!sc) {
+			trans_error(ctx, n->loc, "file not found");
+			break;
+		}
 
 		SPC_Input inp = {sc, sc_mark, sc_unmark, sc_rewind};
 
 		SPC_Result res = p->parse(p, &inp);
 		if (res.status != SPC_OK) {
 			Error *err = res.data;
-			throw_error(err->loc, err->message);
+			trans_error(ctx, err->loc, err->message);
 		}
 
 		AST *prog = res.data;

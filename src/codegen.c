@@ -638,8 +638,7 @@ void emit_block(CodegenCtx *ctx, AST *n) {
 			emit_word(ctx, 0xF033 | ((reg->as.opr.val & 0xF) << 8));
 		} break;
 
-		default:
-			assert(0);
+		default:;
 		}
 	}
 }
@@ -699,8 +698,10 @@ typedef struct {
 	size_t bytes_count;
 } EmitInfo;
 
-EmitInfo emit_prog(FILE *f, AST *n) {
-	CodegenCtx ctx = {.addr = 0x200};
+EmitInfo emit_prog(FILE *f, AST *n, bool failed) {
+	CodegenCtx ctx = {0};
+	ctx.addr = 0x200;
+	ctx.failed = failed;
 	emit_word(&ctx, 0);
 
 	for (AST *c = n->as.prog; c; c = c->next) {
